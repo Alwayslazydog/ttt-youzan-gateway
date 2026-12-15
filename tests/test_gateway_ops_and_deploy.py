@@ -139,7 +139,61 @@ def test_archive_to_oss_never_prunes_when_oss_unconfigured(tmp_path: Path):
         archive_to_oss.run_archive(settings, prune=True, output_dir=tmp_path, conn=conn, oss_client=oss)
     )
     assert rep["pruned_events"] == 0
+    assert rep["batch_limit"] == 5000 and rep["max_batches"] == 20 and rep["daily_cap"] == 100000
     assert conn.deletes == 0  # 未配置 OSS 时绝不删 RDS 热数据
+
+
+def test_archive_to_oss_multi_batch_respects_daily_cap(tmp_path: Path):
+    class _Conn:
+        def __init__(self) -> None:
+            self.rows = [
+                {"event_id": i, "event_key": f"evt_{i}", "event_type": "mei_open_goods", "msg_id": f"m{i}"}
+                for i in range(1, 13)
+            ]
+            self.deleted_ids: list[int] = []
+
+        async def fetch(self, sql: str, *args: Any):
+            if "FROM gw.events" in sql and "event_id > $2" in sql:
+                last_id, lim = int(args[1]), int(args[2])
+                return [r for r in self.rows if r["event_id"] > last_id][:lim]
+            return []
+
+        async def fetchval(self, sql: str, *args: Any):
+            return len(self.rows)
+
+        async def execute(self, sql: str, *args: Any):
+            if "DELETE FROM gw.events" in sql:
+                ids = set(args[0])
+                self.deleted_ids.extend(args[0])
+                self.rows = [r for r in self.rows if r["event_id"] not in ids]
+
+    class _FakeOSS:
+        configured = True
+
+        def __init__(self) -> None:
+            self.keys: list[str] = []
+
+        def build_key(self, *parts: str) -> str:
+            return "/".join(parts)
+
+        def put_bytes(self, key: str, data: bytes, *, content_type: str = "application/octet-stream") -> str:
+            self.keys.append(key)
+            return f"oss://ttt-youzan-gateway-logs/{key}"
+
+    conn = _Conn()
+    oss = _FakeOSS()
+    settings = Settings(gateway_branch="ci_test", gateway_env="staging")
+    # 每批 4 条、最多 2 批 -> 单日上限 8 条（从 12 条中精确归档并清理 8 条，留 4 条次日处理）
+    rep = asyncio.run(
+        archive_to_oss.run_archive(
+            settings, prune=True, output_dir=tmp_path, batch_limit=4, max_batches=2, conn=conn, oss_client=oss
+        )
+    )
+    assert rep["event_batches"] == 2
+    assert rep["archived_events"] == 8 and rep["pruned_events"] == 8
+    assert rep["daily_cap"] == 8
+    assert len(conn.deleted_ids) == 8 and len(conn.rows) == 4
+    assert len([k for k in oss.keys if k.startswith("cold_events/")]) == 2
 
 
 def test_backfill_delivery_dry_run_and_enqueue():
