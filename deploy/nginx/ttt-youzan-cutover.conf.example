@@ -1,32 +1,41 @@
-# 河源 ECS Nginx 零停机 1 秒切流模板（无需修改有赞云后台回调 URL！）
+# 河源 ECS Nginx 零停机 1 秒切流模板（适配 /etc/nginx/conf.d/ttt-reservation.conf，无需修改有赞云后台 URL！）
 #
-# 原有 ttt-reservation.tongtoutang.com 配置中，只需把有赞回调的两个 location 的 proxy_pass
-# 从 http://127.0.0.1:8080 改为 http://127.0.0.1:8070（测试环境为 8081 -> 8071），
-# 其余 /admin、/api/admin/*、/openapi/integrations/feishu/* 保持指向 127.0.0.1:8080 不变！
+# 原理：
+#   现有 /etc/nginx/conf.d/ttt-reservation.conf 中使用正则 location ~ ^/(openapi/callbacks/youzan/v1/events|webhook/youzan/reservation|openapi/integrations/feishu/v1/events/(validate|recovery))$
+#   根据 Nginx 匹配优先级，精确匹配（location = ...）永远优先于正则匹配（location ~ ...）！
+#   因此只需在原 server { listen 443 ssl http2; ... } 内、原正则 location 上方插入以下两段即可实现 1 秒切流：
+#     - 有赞全部 6 类回调（/openapi/callbacks/youzan/v1/events 与 /webhook/youzan/reservation）→ 127.0.0.1:8070（网关）
+#     - 飞书验证/补偿（/openapi/integrations/feishu/v1/events/(validate|recovery)）→ 仍走原 127.0.0.1:8080（预约）
+#     - 管理后台（/admin 与 /api/admin/*）→ 仍走原 127.0.0.1:8080（预约服务内部代理查网关，用户无感！）
 #
-# 应急 1 秒回滚：将下方 127.0.0.1:8070 改回 127.0.0.1:8080 并执行 nginx -t && systemctl reload nginx。
+# 测试域名 /etc/nginx/conf.d/ttt-test-reservation.conf 同理将 8070 改为 8071。
+#
+# 应急 1 秒回滚：
+#   注释以下两段 location（或将 8070 改回 8080）→ 执行 nginx -t && systemctl reload nginx 即可立即恢复直连预约服务。
 
-# 切流至 ttt-youzan-gateway（唯一对外承接全部 6 类有赞美业推送）
-location = /openapi/callbacks/youzan/v1/events {
-    proxy_pass http://127.0.0.1:8070;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Request-Id $request_id;
-    client_max_body_size 4m;
-    proxy_connect_timeout 2s;
-    proxy_read_timeout 4s;
-}
+    # [切流至 ttt-youzan-gateway] 唯一对外承接全部 6 类有赞美业推送（raw body 严禁缓冲改写）
+    location = /openapi/callbacks/youzan/v1/events {
+        proxy_pass http://127.0.0.1:8070;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $request_id;
+        proxy_request_buffering off;
+        client_max_body_size 4m;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 5s;
+    }
 
-location = /webhook/youzan/reservation {
-    proxy_pass http://127.0.0.1:8070;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Request-Id $request_id;
-    client_max_body_size 4m;
-    proxy_connect_timeout 2s;
-    proxy_read_timeout 4s;
-}
+    location = /webhook/youzan/reservation {
+        proxy_pass http://127.0.0.1:8070;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $request_id;
+        proxy_request_buffering off;
+        client_max_body_size 4m;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 5s;
+    }

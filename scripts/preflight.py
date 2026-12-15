@@ -45,8 +45,12 @@ def check_offline(settings: Settings) -> PreflightResult:
         else:
             res.passed.append(f"secret:{key}")
 
-    if not settings.delivery_gateway_token:
-        res.warnings.append("尚未配置 delivery_gateway_token（投递交付服务时需与 delivery.gateway_internal_token 一致）")
+    if settings.delivery_route_enabled:
+        if not settings.delivery_gateway_token:
+            res.warnings.append("尚未配置 delivery_gateway_token（投递交付服务时需与 delivery.gateway_internal_token 一致）")
+        res.passed.append("delivery_route(ENABLED)")
+    else:
+        res.passed.append("delivery_route(PAUSED - 6类事件仅落总账 gw.events，待交付上线后开启)")
     if not settings.alert_webhook_url:
         res.warnings.append("尚未配置飞书告警群 Webhook，死信告警将仅暂存 gw.alert_outbox")
 

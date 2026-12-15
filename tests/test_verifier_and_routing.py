@@ -88,6 +88,14 @@ def test_route_registry_and_startup_db_isolation_guard():
         matched = reg.match(event_type=et, status="UPDATED", is_test=False)
         assert [r.name for r in matched] == ["delivery-service"], f"unexpected routes for {et}"
 
+    # 交付服务未上线前（delivery_route_enabled=False）：预约仍正常透传，其余 5 类仅沉淀 gw.events、零死信重试
+    cfg_paused = Settings(gateway_branch="ci_test", gateway_env="staging", delivery_route_enabled=False)
+    reg_paused = RouteRegistry.from_yaml(cfg_paused)
+    assert [r.name for r in reg_paused.match(event_type="mei_open_reservation", status="CREATE", is_test=False)] == [
+        "reservation-service"
+    ]
+    assert reg_paused.match(event_type="mei_open_trade", status="PAID", is_test=False) == []
+
     # 严禁网关误连业务库
     for forbidden in ("reservation", "reservation_test", "delivery", "delivery_test"):
         bad = Settings(

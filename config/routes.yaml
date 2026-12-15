@@ -19,6 +19,7 @@ routes:
 
   - name: delivery-service
     enabled: true
+    enabled_setting: delivery_route_enabled
     mode: normalized_envelope
     event_types:
       - mei_open_reservation

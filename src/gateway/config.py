@@ -93,6 +93,9 @@ class Settings(BaseSettings):
     # 下游路由目标与内网鉴权令牌
     reservation_target_url: str = "http://127.0.0.1:8081/openapi/callbacks/youzan/v1/events"
     delivery_target_url: str = "http://127.0.0.1:8091/internal/v1/events/youzan"
+    # 交付服务上线前可在 config/app.yaml 或 config/secrets.yaml 置为 false：
+    # 网关仍会验签、解码并持久化全部 6 类有赞事件至 gw.events，但不产生死信告警；交付上线后置 true + 执行 backfill_delivery.py 补发
+    delivery_route_enabled: bool = True
     gateway_internal_token: str = ""
     gateway_internal_token_staging: str = ""
     gateway_internal_token_prod: str = ""

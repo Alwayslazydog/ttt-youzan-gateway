@@ -24,6 +24,10 @@ oss_endpoint: https://oss-cn-heyuan-internal.aliyuncs.com
 rds_hot_retention_days: 60
 audit_hot_retention_days: 180
 
+# 下游投递开关：ttt-delivery-service 上线前保持 false（网关仍落账全部 6 类事件至 gw.events，零死信告警）；
+# 交付服务上线后在 config/secrets.yaml 或此处改为 true 并跑 scripts/backfill_delivery.py 即可无缝补发
+delivery_route_enabled: false
+
 # 异步投递与告警 Worker 参数
 dispatch_batch_size: 20
 dispatch_poll_interval_seconds: 0.5

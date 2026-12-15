@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 export GATEWAY_BRANCH="main"
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-ttt-youzan-gateway-prod}"
 export GATEWAY_PORT="${GATEWAY_PORT:-8070}"
+export DOCKER_BRIDGE_IP="${DOCKER_BRIDGE_IP:-$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || echo 172.17.0.1)}"
 COMPOSE_FILES=(-f docker-compose.yml -f docker-compose.ecs.yml)
 
 ACTION="deploy"
@@ -58,6 +59,9 @@ if [[ "${READY}" != "1" ]]; then
   exit 1
 fi
 curl -fsS "http://127.0.0.1:${GATEWAY_PORT}/health/ready"
+echo ""
+echo "[VERIFY] 校验 Docker 网桥地址（供预约容器 host.docker.internal:${GATEWAY_PORT} 透明代理）..."
+curl -fsS "http://${DOCKER_BRIDGE_IP}:${GATEWAY_PORT}/health/live"
 echo ""
 docker compose "${COMPOSE_FILES[@]}" ps
 echo "[DONE] PROD（生产）有赞网关部署完成！"

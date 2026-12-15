@@ -3,10 +3,10 @@
 # 异常时直推飞书群机器人告警；建议 crontab：*/5 * * * * /opt/ttt-youzan-gateway/scripts/monitor_services.sh
 set -euo pipefail
 
-FEISHU_WEBHOOK="${FEISHU_MONITOR_WEBHOOK:-}"
+FEISHU_WEBHOOK="${FEISHU_MONITOR_WEBHOOK:-${FEISHU_ALERT_WEBHOOK:-}}"
 DISK_THRESHOLD="${DISK_THRESHOLD:-80}"
 MEM_THRESHOLD="${MEM_THRESHOLD:-85}"
-CHECK_DELIVERY="${CHECK_DELIVERY:-1}"
+CHECK_DELIVERY="${CHECK_DELIVERY:-0}"
 
 ALERTS=()
 

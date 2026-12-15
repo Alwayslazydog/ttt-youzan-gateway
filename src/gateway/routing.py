@@ -68,10 +68,14 @@ class RouteRegistry:
             url = str(item.get("target_url") or "").strip()
             for placeholder, actual in subs.items():
                 url = url.replace(placeholder, actual)
+            enabled = bool(item.get("enabled", True))
+            enabled_setting = str(item.get("enabled_setting") or "").strip()
+            if enabled and enabled_setting:
+                enabled = bool(getattr(settings, enabled_setting, True))
             rules.append(
                 RouteRule(
                     name=str(item["name"]).strip(),
-                    enabled=bool(item.get("enabled", True)),
+                    enabled=enabled,
                     mode=str(item.get("mode", "normalized_envelope")).strip(),
                     event_types=tuple(str(x).strip() for x in (item.get("event_types") or [])),
                     statuses=tuple(str(x).strip() for x in (item.get("statuses") or ["*"])),

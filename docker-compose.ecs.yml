@@ -1,13 +1,16 @@
-# 河源 Linux ECS 专用覆盖编排：使用 host 网络直连本机 127.0.0.1:8080(预约) 与 127.0.0.1:8090(交付)
-# 仅绑定 127.0.0.1:${GATEWAY_PORT}，由宿主机 Nginx 443 反代透传，绝不裸露公网。
+# 河源 Linux ECS 专用覆盖编排（兼容全部 Docker Compose v2 版本，无 !reset 语法依赖）
+#
+# 双向内网零公网暴露互通设计：
+#   1. gateway-api（bridge）：继承 docker-compose.yml 的 127.0.0.1:${GATEWAY_PORT}:8070（供宿主机 Nginx 443 反代），
+#      并额外绑定本机 Docker 网桥网关 ${DOCKER_BRIDGE_IP:-172.17.0.1}:${GATEWAY_PORT}:8070，
+#      使桥接模式的 ttt-reservation-service 容器可通过 http://host.docker.internal:${GATEWAY_PORT} 透明代理查网关；
+#      绝不绑定 eth0 网卡，公网不可直连！
+#   2. gateway-worker（host）：使用 host 网络直连本机 127.0.0.1:8080(预约) 与 127.0.0.1:8090(交付)。
 
 services:
   gateway-api:
-    network_mode: host
-    ports: !reset []
-    environment:
-      GATEWAY_BIND_HOST: "127.0.0.1"
-      GATEWAY_INTERNAL_PORT: "${GATEWAY_PORT:-8071}"
+    ports:
+      - "${DOCKER_BRIDGE_IP:-172.17.0.1}:${GATEWAY_PORT:-8071}:8070"
 
   gateway-worker:
     network_mode: host

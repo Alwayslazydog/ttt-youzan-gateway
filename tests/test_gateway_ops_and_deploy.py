@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import archive_to_oss  # noqa: E402
+import backfill_delivery  # noqa: E402
 import migrate_from_reservation  # noqa: E402
 import preflight  # noqa: E402
 from gateway.config import Settings  # noqa: E402
@@ -139,3 +140,45 @@ def test_archive_to_oss_never_prunes_when_oss_unconfigured(tmp_path: Path):
     )
     assert rep["pruned_events"] == 0
     assert conn.deletes == 0  # 未配置 OSS 时绝不删 RDS 热数据
+
+
+def test_backfill_delivery_dry_run_and_enqueue():
+    class _Tx:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _Conn:
+        def __init__(self) -> None:
+            self.inserted = 0
+            self.updated = 0
+            self.audited = 0
+
+        def transaction(self):
+            return _Tx()
+
+        async def fetch(self, sql: str, *args: Any):
+            return [{"event_id": 101, "event_key": "evt_trd_1", "event_type": "mei_open_trade", "msg_id": "m_trd_1"}]
+
+        async def execute(self, sql: str, *args: Any):
+            if "INSERT INTO gw.deliveries" in sql:
+                self.inserted += 1
+                return "INSERT 0 1"
+            if "UPDATE gw.events" in sql:
+                self.updated += 1
+                return "UPDATE 1"
+            if "INSERT INTO gw.ops_audit_logs" in sql:
+                self.audited += 1
+                return "INSERT 0 1"
+            return "OK"
+
+    conn = _Conn()
+    paused = Settings(gateway_branch="ci_test", gateway_env="staging", delivery_route_enabled=False)
+    dry = asyncio.run(backfill_delivery.run_backfill_delivery(paused, dry_run=True, conn=conn))
+    assert dry["candidate_count"] == 1 and dry["enqueued"] == 0
+
+    enabled = Settings(gateway_branch="ci_test", gateway_env="staging", delivery_route_enabled=True)
+    real = asyncio.run(backfill_delivery.run_backfill_delivery(enabled, dry_run=False, conn=conn))
+    assert real["enqueued"] == 1 and conn.inserted == 1 and conn.updated == 1 and conn.audited == 1
