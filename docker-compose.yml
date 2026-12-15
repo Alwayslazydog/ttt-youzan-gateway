@@ -1,0 +1,55 @@
+# 有赞统一事件网关容器编排（日志封顶 500MB/容器，防 80G 磁盘写满；资源配额 0.5C/512M ×2）
+#
+# 河源 Linux ECS 生产/测试部署请通过 ./scripts/deploy_test.sh / ./scripts/deploy_prod.sh（自动叠加 docker-compose.ecs.yml
+# 使用 host 回环直连 127.0.0.1:8080(预约) 与 127.0.0.1:8090(交付)，且仅监听 127.0.0.1 绝不裸露公网）。
+
+x-logging-default: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "10"
+
+services:
+  gateway-api:
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 15s
+    command: ["sh", "-c", "python -m uvicorn gateway.app:app --host ${GATEWAY_BIND_HOST:-0.0.0.0} --port ${GATEWAY_INTERNAL_PORT:-8070}"]
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8071}:8070"
+    environment:
+      GATEWAY_BRANCH: ${GATEWAY_BRANCH:-ci_test}
+      GATEWAY_ROOT: /app
+      RUN_WORKER: "false"
+    volumes:
+      - ./config:/app/config:ro
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"GATEWAY_INTERNAL_PORT\",\"8070\")}/health/live', timeout=2)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  gateway-worker:
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 25s
+    command: ["python", "-m", "gateway.worker_main"]
+    environment:
+      GATEWAY_BRANCH: ${GATEWAY_BRANCH:-ci_test}
+      GATEWAY_ROOT: /app
+      RUN_WORKER: "true"
+    volumes:
+      - ./config:/app/config:ro
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M

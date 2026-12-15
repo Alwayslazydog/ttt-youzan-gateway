@@ -1,0 +1,32 @@
+# 河源 ECS Nginx 零停机 1 秒切流模板（无需修改有赞云后台回调 URL！）
+#
+# 原有 ttt-reservation.tongtoutang.com 配置中，只需把有赞回调的两个 location 的 proxy_pass
+# 从 http://127.0.0.1:8080 改为 http://127.0.0.1:8070（测试环境为 8081 -> 8071），
+# 其余 /admin、/api/admin/*、/openapi/integrations/feishu/* 保持指向 127.0.0.1:8080 不变！
+#
+# 应急 1 秒回滚：将下方 127.0.0.1:8070 改回 127.0.0.1:8080 并执行 nginx -t && systemctl reload nginx。
+
+# 切流至 ttt-youzan-gateway（唯一对外承接全部 6 类有赞美业推送）
+location = /openapi/callbacks/youzan/v1/events {
+    proxy_pass http://127.0.0.1:8070;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Request-Id $request_id;
+    client_max_body_size 4m;
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 4s;
+}
+
+location = /webhook/youzan/reservation {
+    proxy_pass http://127.0.0.1:8070;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Request-Id $request_id;
+    client_max_body_size 4m;
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 4s;
+}

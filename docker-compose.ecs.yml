@@ -1,0 +1,13 @@
+# 河源 Linux ECS 专用覆盖编排：使用 host 网络直连本机 127.0.0.1:8080(预约) 与 127.0.0.1:8090(交付)
+# 仅绑定 127.0.0.1:${GATEWAY_PORT}，由宿主机 Nginx 443 反代透传，绝不裸露公网。
+
+services:
+  gateway-api:
+    network_mode: host
+    ports: !reset []
+    environment:
+      GATEWAY_BIND_HOST: "127.0.0.1"
+      GATEWAY_INTERNAL_PORT: "${GATEWAY_PORT:-8071}"
+
+  gateway-worker:
+    network_mode: host
