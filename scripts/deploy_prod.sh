@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 export GATEWAY_BRANCH="main"
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-ttt-youzan-gateway-prod}"
 export GATEWAY_PORT="${GATEWAY_PORT:-8070}"
+export GATEWAY_DOCKER_SUBNET="${GATEWAY_DOCKER_SUBNET:-10.88.10.0/24}"
 export DOCKER_BRIDGE_IP="${DOCKER_BRIDGE_IP:-$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || echo 172.17.0.1)}"
 COMPOSE_FILES=(-f docker-compose.yml -f docker-compose.ecs.yml)
 

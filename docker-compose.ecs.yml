@@ -1,16 +1,26 @@
 # 河源 Linux ECS 专用覆盖编排（兼容全部 Docker Compose v2 版本，无 !reset 语法依赖）
 #
-# 双向内网零公网暴露互通设计：
-#   1. gateway-api（bridge）：继承 docker-compose.yml 的 127.0.0.1:${GATEWAY_PORT}:8070（供宿主机 Nginx 443 反代），
-#      并额外绑定本机 Docker 网桥网关 ${DOCKER_BRIDGE_IP:-172.17.0.1}:${GATEWAY_PORT}:8070，
-#      使桥接模式的 ttt-reservation-service 容器可通过 http://host.docker.internal:${GATEWAY_PORT} 透明代理查网关；
-#      绝不绑定 eth0 网卡，公网不可直连！
-#   2. gateway-worker（host）：使用 host 网络直连本机 127.0.0.1:8080(预约) 与 127.0.0.1:8090(交付)。
+# 两大关键防坑设计：
+#   1. 强制固定桥接子网到 10.88.x.0/24（严禁落入 172.21.0.0/16 避免与河源 RDS VPC 172.21.25.132 路由冲突！）；
+#   2. 双向内网零公网暴露互通：
+#      - gateway-api（bridge）：继承 docker-compose.yml 的 127.0.0.1:${GATEWAY_PORT}:8070（供宿主机 Nginx 443 反代），
+#        并额外绑定本机 Docker 网桥网关 ${DOCKER_BRIDGE_IP:-172.17.0.1}:${GATEWAY_PORT}:8070，
+#        使桥接模式的 ttt-reservation-service 容器可通过 http://host.docker.internal:${GATEWAY_PORT} 透明代理查网关；
+#      - gateway-worker（host）：直连本机 127.0.0.1:8080(预约) 与 127.0.0.1:8090(交付)。
 
 services:
   gateway-api:
+    image: ttt-youzan-gateway:latest
     ports:
       - "${DOCKER_BRIDGE_IP:-172.17.0.1}:${GATEWAY_PORT:-8071}:8070"
 
   gateway-worker:
+    image: ttt-youzan-gateway:latest
     network_mode: host
+
+networks:
+  default:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: "${GATEWAY_DOCKER_SUBNET:-10.88.11.0/24}"
