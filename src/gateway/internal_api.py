@@ -87,6 +87,7 @@ async def internal_list_events(
     end_time: str | None = Query(default=None),
     event_type: str | None = Query(default=None),
     processing_status: str | None = Query(default=None),
+    route_result: str | None = Query(default=None),
     status: str | None = Query(default=None),
     reserve_no: str | None = Query(default=None),
     msg_id: str | None = Query(default=None),
@@ -128,6 +129,14 @@ async def internal_list_events(
         }
         mapped = reverse_map.get(ps, (ps,))
         _add("e.overall_status = ANY(${idx}::text[])", list(mapped))
+    if route_result and route_result.strip():
+        rr = route_result.strip().upper()
+        if rr in ("DISPATCHED", "CONDITIONAL_DISPATCH", "ROUTED"):
+            _add("e.route_result = ${idx}", "ROUTED")
+        elif rr in ("PASSTHROUGH_LOGGED", "UNROUTED"):
+            _add("e.route_result = ${idx}", "UNROUTED")
+        else:
+            _add("e.route_result = ${idx}", rr)
     if reserve_no and reserve_no.strip():
         like = f"%{reserve_no.strip()}%"
         args.append(like)

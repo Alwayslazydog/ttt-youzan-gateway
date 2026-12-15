@@ -21,6 +21,7 @@ pg_pool_max_size: 8
 # 河源专属 OSS 冷归档配置（默认热留存：事件 60 天、审计日志 180 天）
 oss_region: cn-heyuan
 oss_endpoint: https://oss-cn-heyuan-internal.aliyuncs.com
+oss_bucket: ttt-youzan-gateway-logs
 rds_hot_retention_days: 60
 audit_hot_retention_days: 180
 
