@@ -43,16 +43,18 @@ class MigrationStats:
 
 
 def map_reservation_status_to_gateway(proc_status: str | None) -> tuple[str, str]:
-    """返回 (gw.events.overall_status, gw.deliveries.status)。"""
+    """返回 (gw.events.overall_status, gw.deliveries.status)。
+    历史迁移记录绝不写 PENDING/RETRY_WAIT（均设终态或 SKIPPED），防止 gateway-worker 对旧事件二次重投！
+    """
     s = (proc_status or "").upper()
     if s == "WRITTEN":
         return "DELIVERED", "DELIVERED"
     if s == "DLQ":
         return "DEAD_LETTER", "DEAD_LETTER"
     if s == "RETRY_WAIT":
-        return "PARTIAL_FAILED", "RETRY_WAIT"
+        return "PARTIAL_FAILED", "SKIPPED"
     if s in ("ROUTED", "ENRICHING", "ENRICHED", "WRITING"):
-        return "DISPATCHING", "PENDING"
+        return "DISPATCHING", "SKIPPED"
     return "DELIVERED", "SKIPPED"
 
 
