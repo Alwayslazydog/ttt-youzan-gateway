@@ -133,7 +133,7 @@ class Settings(BaseSettings):
     oss_prefix: str = "ttt-youzan-gateway/staging"
     oss_access_key_id: str = ""
     oss_access_key_secret: str = ""
-    rds_hot_retention_days: int = 30
+    rds_hot_retention_days: int = 60
     audit_hot_retention_days: int = 180
 
     # 投递与告警 Worker 参数

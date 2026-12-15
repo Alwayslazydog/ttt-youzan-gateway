@@ -1,4 +1,4 @@
-"""有赞网关 30 天冷事件 / 180 天冷审计河源 OSS 归档 + 24h 日报脚本（对标预约服务 archive_to_oss.py）。
+"""有赞网关 60 天冷事件 / 180 天冷审计河源 OSS 归档 + 24h 日报脚本（对标预约服务 archive_to_oss.py）。
 
 安全红线：
   - 仅归档终态事件（DELIVERED / UNROUTED），未处理的 DEAD_LETTER 永不自动删除！
@@ -70,7 +70,7 @@ async def run_archive(
         )
         events_total = int(await conn.fetchval("SELECT COUNT(*) FROM gw.events") or 0)
 
-        # 1. 归档超过 rds_hot_retention_days（默认 30 天）且处于终态的冷事件（绝不删 DEAD_LETTER！）
+        # 1. 归档超过 rds_hot_retention_days（默认 60 天）且处于终态的冷事件（绝不删 DEAD_LETTER！）
         cold_events = await conn.fetch(
             """
             SELECT event_id, event_key, event_type, msg_id, biz_id, reserve_no, status,

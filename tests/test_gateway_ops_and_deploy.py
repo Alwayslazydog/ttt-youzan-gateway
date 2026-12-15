@@ -129,6 +129,8 @@ def test_archive_to_oss_never_prunes_when_oss_unconfigured(tmp_path: Path):
 
     conn = _Conn()
     settings = Settings(gateway_branch="ci_test", gateway_env="staging")
+    assert settings.rds_hot_retention_days == 60
+    assert settings.audit_hot_retention_days == 180
     oss = GatewayOSSClient.from_settings(settings)
     assert oss.configured is False
 

@@ -9,7 +9,7 @@
 | **ECS 端口** | Prod `127.0.0.1:8070` / Test `127.0.0.1:8071`（容器 `0.5C / 512M × 2`，日志封顶 `50m × 10 = 500MB/容器`） |
 | **RDS PG 18 分库** | `youzan_gateway`（prod）/ `youzan_gateway_test`（staging），独立账号 `ttt_gateway_app`，代码层禁止连接 `reservation*` / `delivery*` |
 | **核心 5 表（`gw` Schema）** | `gw.events`（全局事件总账）、`gw.deliveries`（逐下游投递与重试/错日志）、`gw.alert_outbox`（飞书 10 分钟去重告警）、`gw.ops_audit_logs`（运维操作审计）、`gw.schema_migrations` |
-| **冷归档与监控** | 事件热留存 **30 天**、审计热留存 **180 天**，每日 03:30 `scripts/archive_to_oss.py --prune --notify-feishu` 压缩 `.jsonl.gz` 传河源 OSS 后再删热库；每 5 分钟 `scripts/monitor_services.sh` 探活 `8070/8080/8090` + 磁盘/内存 |
+| **冷归档与监控** | 事件热留存 **60 天**、审计热留存 **180 天**，每日 03:30 `scripts/archive_to_oss.py --prune --notify-feishu` 压缩 `.jsonl.gz` 传河源 OSS 后再删热库；每 5 分钟 `scripts/monitor_services.sh` 探活 `8070/8080/8090` + 磁盘/内存 |
 
 ## 2. 01:00 零停机平滑切流 SOP（5 秒可回滚）
 
