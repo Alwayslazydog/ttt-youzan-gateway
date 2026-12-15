@@ -1,0 +1,35 @@
+# 声明式有赞回调事件路由表（新业务线/新事件零代码扩展）
+#
+# mode 说明：
+#   - raw_passthrough     : 原样透传未修改的 raw_body 字节流 + Event-Sign/Event-Type/Client-Id 等原始头（预约服务 0 改动）
+#   - normalized_envelope : 转发通透堂统一标准事件信封 + X-Gateway-Token 内网鉴权头（交付服务及未来所有新业务线）
+#
+# target_url 支持占位符 ${RESERVATION_TARGET_URL} / ${DELIVERY_TARGET_URL}，按当前分支环境自动解析。
+
+routes:
+  - name: reservation-service
+    enabled: true
+    mode: raw_passthrough
+    event_types:
+      - mei_open_reservation
+    statuses: ["*"]
+    allow_test: true
+    target_url: "${RESERVATION_TARGET_URL}"
+    timeout_seconds: 4.5
+
+  - name: delivery-service
+    enabled: true
+    mode: normalized_envelope
+    event_types:
+      - mei_open_reservation
+      - mei_open_trade
+      - mei_open_member
+      - mei_open_goods
+      - mei_open_staff
+      - youzan_mei_ShopStatusChange
+    statuses: ["*"]
+    allow_test: false
+    target_url: "${DELIVERY_TARGET_URL}"
+    auth_header: X-Gateway-Token
+    token_setting: delivery_gateway_token
+    timeout_seconds: 8.0

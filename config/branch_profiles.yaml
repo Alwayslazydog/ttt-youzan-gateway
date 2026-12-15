@@ -1,0 +1,18 @@
+# 分支 → 环境隔离配置（安全兜底 ci_test，绝不误连生产库 youzan_gateway）
+# 端口硬隔离：gateway 8070/8071 · reservation 8080/8081 · delivery 8090/8091
+default_branch: ci_test
+
+profiles:
+  main:
+    gateway_env: prod
+    service_port: 8070
+    reservation_target_url: http://127.0.0.1:8080/openapi/callbacks/youzan/v1/events
+    delivery_target_url: http://127.0.0.1:8090/internal/v1/events/youzan
+    oss_prefix: ttt-youzan-gateway/prod
+
+  ci_test:
+    gateway_env: staging
+    service_port: 8071
+    reservation_target_url: http://127.0.0.1:8081/openapi/callbacks/youzan/v1/events
+    delivery_target_url: http://127.0.0.1:8091/internal/v1/events/youzan
+    oss_prefix: ttt-youzan-gateway/staging

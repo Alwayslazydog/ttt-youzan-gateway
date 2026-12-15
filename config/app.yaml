@@ -1,0 +1,32 @@
+# 有赞统一事件网关非敏感运行配置（可入库，敏感凭据一律放 config/secrets.yaml）
+ecs_region: cn-heyuan
+ecs_instance_id: i-f8z0md6j1khsvvem9cl9
+ecs_vpc_id: vpc-f8zf7abrf6qfulb61fb5y
+ecs_deploy_dir: /opt/ttt-youzan-gateway
+
+# 有赞云应用 10006370（支持 raw 主线验签，decode_then_raw 仅用于排查）
+youzan_app_id: "10006370"
+youzan_grant_id: "41740917"
+youzan_sign_mode: raw
+
+# 阿里云河源同 VPC RDS PG 18（物理分库隔离：youzan_gateway / youzan_gateway_test）
+database_host: pgm-f8z8b41436wnuu26.pg.rds.aliyuncs.com
+database_port: 5432
+database_name_staging: youzan_gateway_test
+database_name_prod: youzan_gateway
+database_ssl: false
+pg_pool_min_size: 2
+pg_pool_max_size: 8
+
+# 河源专属 OSS 冷归档配置（默认热留存：事件 30 天、审计日志 180 天）
+oss_region: cn-heyuan
+oss_endpoint: https://oss-cn-heyuan-internal.aliyuncs.com
+rds_hot_retention_days: 30
+audit_hot_retention_days: 180
+
+# 异步投递与告警 Worker 参数
+dispatch_batch_size: 20
+dispatch_poll_interval_seconds: 0.5
+dispatch_max_attempts: 6
+alert_dedupe_window_seconds: 600
+alert_backlog_threshold: 100
