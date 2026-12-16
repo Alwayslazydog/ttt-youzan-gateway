@@ -118,12 +118,14 @@ async def enqueue_alert_outbox(
         """
         SELECT id FROM gw.alert_outbox
         WHERE dedupe_key = $1
-          AND last_seen_at >= NOW() - make_interval(secs => $2)
+          AND env = $3 AND status <> 'dead'
+          AND first_seen_at >= NOW() - make_interval(secs => $2)
         ORDER BY id DESC
         LIMIT 1
         """,
         dedupe_key,
         int(dedupe_window_seconds),
+        env,
     )
     if existing:
         await conn.execute(
@@ -132,11 +134,13 @@ async def enqueue_alert_outbox(
             SET occurrence_count = occurrence_count + 1,
                 last_seen_at = NOW(),
                 payload = $2::jsonb,
+                delivery_id = $3,
                 updated_at = NOW()
             WHERE id = $1
             """,
             existing["id"],
             json.dumps(payload, ensure_ascii=False, default=str),
+            delivery_id,
         )
         return int(existing["id"])
 

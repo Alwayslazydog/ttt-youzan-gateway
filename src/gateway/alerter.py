@@ -2,24 +2,15 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-import hashlib
-import hmac
 import json
-import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
 
+from .alert_cards import accepted, build_feishu_bot_sign, outbox_card, signed
 from .config import Settings
 from .db import DatabasePool
-
-
-def build_feishu_bot_sign(timestamp: int, secret: str) -> str:
-    string_to_sign = f"{timestamp}\n{secret}"
-    digest = hmac.new(string_to_sign.encode("utf-8"), digestmod=hashlib.sha256).digest()
-    return base64.b64encode(digest).decode("utf-8")
 
 
 async def send_feishu_text_alert(
@@ -33,14 +24,11 @@ async def send_feishu_text_alert(
 ) -> bool:
     if not webhook_url:
         return False
-    ts = int(time.time())
     body: dict[str, Any] = {
         "msg_type": "text",
         "content": {"text": f"{title}\n" + "\n".join(lines)},
     }
-    if secret:
-        body["timestamp"] = str(ts)
-        body["sign"] = build_feishu_bot_sign(ts, secret)
+    body = signed(body, secret)
 
     owns = http is None
     cli = http or httpx.AsyncClient(timeout=timeout_seconds)
@@ -49,7 +37,7 @@ async def send_feishu_text_alert(
         if resp.status_code != 200:
             raise RuntimeError(f"feishu webhook HTTP {resp.status_code}: {resp.text[:200]}")
         data = resp.json()
-        if data.get("code", 0) != 0 and data.get("StatusCode", 0) != 0:
+        if not accepted(data):
             raise RuntimeError(f"feishu webhook error: {data}")
         return True
     finally:
@@ -81,9 +69,10 @@ class AlertOutboxWorker:
         async with self._db.transaction() as conn:
             rows = await conn.fetch(
                 """
-                SELECT id, env, severity, title, payload, attempts, occurrence_count
+                SELECT id, env, severity, delivery_id, payload, attempts, occurrence_count, first_seen_at, last_seen_at
                 FROM gw.alert_outbox
-                WHERE status IN ('pending', 'retry') AND next_retry_at <= NOW()
+                WHERE (status IN ('pending', 'retry') AND next_retry_at <= NOW())
+                   OR (status = 'sending' AND updated_at < NOW() - INTERVAL '2 minutes')
                 ORDER BY id ASC
                 LIMIT $1
                 FOR UPDATE SKIP LOCKED
@@ -98,22 +87,18 @@ class AlertOutboxWorker:
                 )
 
         for r in claimed:
-            payload = r["payload"]
-            if isinstance(payload, str):
-                payload = json.loads(payload)
-            lines = [
-                f"环境: {r['env']} | 级别: {r['severity']} | 聚合次数: {r['occurrence_count']}",
-                f"详情: {json.dumps(payload, ensure_ascii=False)[:800]}",
-            ]
             try:
-                await send_feishu_text_alert(
-                    webhook_url=webhook,
-                    secret=self._settings.alert_webhook_secret,
-                    title=str(r["title"]),
-                    lines=lines,
-                    http=self._http,
-                    timeout_seconds=self._settings.feishu_alert_timeout_seconds,
-                )
+                payload = r["payload"]
+                if isinstance(payload, str):
+                    payload = json.loads(payload)
+                body = signed(outbox_card(r, payload), self._settings.alert_webhook_secret)
+                resp = await self._http.post(webhook, json=body, timeout=self._settings.feishu_alert_timeout_seconds)
+                if resp.status_code != 200:
+                    raise RuntimeError(f"Feishu HTTP {resp.status_code}")
+                result = resp.json()
+                if not accepted(result):
+                    code = result.get("code", result.get("StatusCode"))
+                    raise RuntimeError(f"Feishu rejected card: {code}")
                 async with self._db.connection() as conn:
                     await conn.execute(
                         "UPDATE gw.alert_outbox SET status = 'sent', sent_at = NOW(), last_error = NULL, updated_at = NOW() WHERE id = $1",
@@ -133,7 +118,7 @@ class AlertOutboxWorker:
                         r["id"],
                         next_status,
                         next_at,
-                        str(exc)[:500],
+                        str(exc)[:120] if isinstance(exc, RuntimeError) else type(exc).__name__,
                     )
         return len(claimed)
 

@@ -116,7 +116,7 @@ class DeliveryDispatcher:
             rows = await conn.fetch(
                 f"""
                 SELECT d.delivery_id, d.event_id, d.event_key, d.event_type, d.msg_id,
-                       d.target_name, d.delivery_mode, d.target_url, d.attempts, d.max_attempts,
+                       d.target_name, d.delivery_mode, d.target_url, d.attempts, d.max_attempts, d.is_backfill,
                        e.kdt_id, e.status, e.version, e.is_test, e.trace_id,
                        e.raw_body_text, e.decoded_msg, e.headers, e.received_at
                 FROM gw.deliveries d
@@ -153,13 +153,13 @@ class DeliveryDispatcher:
 
     async def _deliver_one(self, item: dict[str, Any]) -> None:
         started = time.perf_counter()
-        body, headers, timeout_sec = self._build_outbound_request(item)
         http_status: int | None = None
         err_code: str | None = None
         err_msg: str | None = None
         ok = False
 
         try:
+            body, headers, timeout_sec = self._build_outbound_request(item)
             resp = await self._http.post(
                 str(item["target_url"]),
                 content=body,
@@ -218,25 +218,6 @@ class DeliveryDispatcher:
                     err_msg,
                     dur_ms,
                 )
-                await enqueue_alert_outbox(
-                    conn,
-                    env=self._settings.gateway_env,
-                    delivery_id=int(item["delivery_id"]),
-                    dedupe_key=f"dlq:{item['target_name']}:{item['event_type']}:{err_code}",
-                    severity="CRITICAL",
-                    title=f"[有赞网关死信] {item['event_type']} -> {item['target_name']} 投递失败",
-                    payload={
-                        "event_id": item["event_id"],
-                        "event_key": item["event_key"],
-                        "msg_id": item["msg_id"],
-                        "target": item["target_name"],
-                        "http_status": http_status,
-                        "error_code": err_code,
-                        "error_message": err_msg,
-                        "attempts": attempts,
-                    },
-                    dedupe_window_seconds=self._settings.alert_dedupe_window_seconds,
-                )
             else:
                 delay = compute_backoff_seconds(attempts)
                 next_at = datetime.now(timezone.utc) + timedelta(seconds=delay)
@@ -261,6 +242,27 @@ class DeliveryDispatcher:
                     dur_ms,
                 )
 
+            if not ok:
+                dead = attempts >= max_attempts
+                kind = "dlq" if dead else "forward"
+                scope = "backfill" if item["is_backfill"] else "live"
+                await enqueue_alert_outbox(
+                    conn,
+                    env=self._settings.gateway_env,
+                    delivery_id=int(item["delivery_id"]),
+                    dedupe_key=f"{kind}:{scope}:{item['target_name']}:{item['event_type']}:{err_code}",
+                    severity="CRITICAL" if dead else "WARN",
+                    title=f"有赞网关转发{'进入死信' if dead else '失败'} · {item['target_name']}",
+                    payload={
+                        "event_id": item["event_id"], "event_type": item["event_type"],
+                        "status": item["status"], "target": item["target_name"],
+                        "is_backfill": item["is_backfill"], "http_status": http_status,
+                        "error_code": err_code, "duration_ms": dur_ms, "attempts": attempts,
+                        "received_at": item["received_at"].timestamp(),
+                        "next_retry_at": None if dead else next_at.timestamp(),
+                    },
+                    dedupe_window_seconds=self._settings.alert_dedupe_window_seconds,
+                )
             await self._refresh_event_overall_status(conn, int(item["event_id"]))
 
     async def _refresh_event_overall_status(self, conn: Any, event_id: int) -> None:

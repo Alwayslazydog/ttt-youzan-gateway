@@ -12,7 +12,7 @@
 | **河源 RDS PG 18 物理分库** | `youzan_gateway`（prod）/ `youzan_gateway_test`（staging），独立账号 `ttt_gateway_app`，代码启动守卫硬禁止连接 `reservation*` / `delivery*` |
 | **核心 5 表（`gw` Schema）** | `gw.events`（6 类全局事件总账）、`gw.deliveries`（逐下游投递状态/重试/错日志）、`gw.alert_outbox`（飞书 10 分钟去重告警）、`gw.ops_audit_logs`（运维操作审计）、`gw.schema_migrations` |
 | **零重复红线** | 网关唯一持有有赞回调原始总账与投递错日志；`ttt-reservation-service` 仅保留预约领域表与 `reservation_data_change_logs`，其 `/admin/events` 通过透明代理查网关；`ttt-delivery-service` 消费网关推送时绝不重复写 `delivery.ops.webhook_inbox` |
-| **冷归档与自动监控** | 事件热留存 **60 天**、审计热留存 **180 天**，每日 03:30 `scripts/archive_to_oss.py --prune --notify-feishu` 压缩 `.jsonl.gz` 上传河源 OSS 确认成功后再清理 RDS；宿主机每 5 分钟 `scripts/monitor_services.sh` 探活 `8070/8080/8090` + 磁盘/内存 |
+| **冷归档与自动监控** | 事件热留存 **60 天**、审计热留存 **180 天**，每日 03:30 `scripts/archive_to_oss.py --prune --notify-feishu` 压缩 `.jsonl.gz` 上传河源 OSS 确认成功后再清理 RDS；宿主机每分钟 `scripts/monitor_services.sh` 探活 `8070/8080/8090` + 磁盘/内存 |
 | **交付未上线防误告警** | `config/app.yaml` 默认 `delivery_route_enabled: false`：今晚先上线网关时，全部 6 类有赞事件照常验签、解码并持久化进 `gw.events`，`mei_open_reservation` 实时透传预约服务，其余 5 类不触发无意义重试与死信告警；待 `ttt-delivery-service` 上线后置 `true` 并执行一键补发即可 |
 
 ---
@@ -150,20 +150,27 @@ GATEWAY_BRANCH=main COMPOSE_PROJECT_NAME=ttt-youzan-gateway-prod \
    - 新回调已落入网关且 `mei_open_reservation` 已通过 `raw_passthrough` 原样投递至 `ttt-reservation-service` 并写入飞书多维表；
    - 其他 5 类有赞推送（交易/会员/商品/员工/门店）已完整落账 `gw.events` 且无死信报错。
 
-### Step 5：配置宿主机 Crontab（5 分钟探活 + 每日 03:30 60 天 OSS 冷归档）
+### Step 5：配置宿主机 Crontab（每分钟探活 + 每日 03:30 60 天 OSS 冷归档）
 ```bash
 crontab -e
 ```
 加入以下两行：
 ```cron
-# 每 5 分钟存活 + 宿主机磁盘/内存巡检（异常推飞书运维群；待交付服务 8090 上线后改为 CHECK_DELIVERY=1）
-*/5 * * * * CHECK_DELIVERY=0 FEISHU_MONITOR_WEBHOOK="<飞书告警Webhook>" /opt/ttt-youzan-gateway/scripts/monitor_services.sh >> /var/log/ttt-monitor.log 2>&1
+# 生产巡检默认使用 config/secrets.yaml 的生产机器人和签名密钥
+* * * * * CHECK_DELIVERY=1 /opt/ttt-youzan-gateway/scripts/monitor_services.sh >> /var/log/ttt-monitor.log 2>&1
 
 # 每日 03:30 将超过 60 天的冷事件与 180 天冷审计压缩归档至河源 OSS 并推送 24h 日报
 30 3 * * * cd /opt/ttt-youzan-gateway && GATEWAY_BRANCH=main COMPOSE_PROJECT_NAME=ttt-youzan-gateway-prod docker compose -f docker-compose.yml -f docker-compose.ecs.yml run --rm gateway-api python scripts/archive_to_oss.py --prune --notify-feishu >> /var/log/ttt-youzan-gateway-archive.log 2>&1
 ```
 
 ---
+
+### 飞书告警与定位
+
+- 宿主机独立巡检三服务探活、磁盘、内存、告警发送和实时投递。每个下游独立统计，历史补发不计入积压。实时任务等待满 60 秒（`LIVE_LAG_THRESHOLD`）后，首次命中的巡检发送红卡，持续异常每 10 分钟提醒，解除后发绿卡。队列查询失败时单独告警，不判定积压恢复。状态保存在 `/var/lib/ttt-youzan-gateway/monitor.json`。
+- Worker 将转发失败和重试耗尽分别写入 `gw.alert_outbox`，每 5 秒检查待发卡片。同环境、目标、业务类型、实时或补发、错误码和阶段的告警在 10 分钟内合并。重试耗尽独立发红卡。飞书 HTTP 200 仍须业务码成功，拒收后最多尝试 6 次。
+- 按卡片事件 ID 查网关事件日志和错误日志。探活失败表明检查时接口未正常响应，业务影响需结合队列和投递日志确认。飞书机器人的固定简介在群设置中维护，每条消息的标题、影响与北京时间由代码生成。
+- 在 ECS 上执行 `scripts/monitor_services.sh --dry-run` 可预览当前活动告警，不会发送消息或修改状态。卡片不包含请求体、请求头、客户联系方式或 Webhook 密钥。
 
 ## 5. 后续 `ttt-delivery-service` 上线时：开启扇出与一键补发
 
