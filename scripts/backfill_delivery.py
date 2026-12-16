@@ -33,8 +33,11 @@ async def run_backfill_delivery(
     since: datetime | None = None,
     limit: int = 50000,
     dry_run: bool = False,
+    batch_size: int = 100,
     conn: Any | None = None,
 ) -> dict[str, Any]:
+    if not 1 <= batch_size <= 500:
+        raise ValueError("batch_size 必须在 1 到 500 之间")
     settings.validate_for_startup()
     routes = RouteRegistry.from_yaml(settings)
     rule = routes.get("delivery-service")
@@ -72,16 +75,18 @@ async def run_backfill_delivery(
             *params,
         )
         enqueued = 0
-        if not dry_run and rows:
+        for offset in range(0, len(rows) if not dry_run else 0, batch_size):
+            batch = rows[offset:offset + batch_size]
+            before = enqueued
             async with conn.transaction():
-                for r in rows:
+                for r in batch:
                     res = await conn.execute(
                         """
                         INSERT INTO gw.deliveries (
                             event_id, event_key, event_type, msg_id,
                             target_name, delivery_mode, target_url,
-                            status, max_attempts, next_retry_at
-                        ) VALUES ($1,$2,$3,$4,'delivery-service',$5,$6,'PENDING',$7,NOW())
+                            status, max_attempts, next_retry_at, is_backfill
+                        ) VALUES ($1,$2,$3,$4,'delivery-service',$5,$6,'PENDING',$7,NOW(),TRUE)
                         ON CONFLICT (event_id, target_name) DO NOTHING
                         """,
                         r["event_id"],
@@ -92,8 +97,9 @@ async def run_backfill_delivery(
                         rule.target_url,
                         settings.dispatch_max_attempts,
                     )
-                    if res.endswith("1"):
-                        enqueued += 1
+                    if not res.endswith("1"):
+                        continue
+                    enqueued += 1
                     await conn.execute(
                         """
                         UPDATE gw.events
@@ -112,8 +118,10 @@ async def run_backfill_delivery(
                     action="BACKFILL_DELIVERY_EVENTS",
                     operator_id="backfill_delivery",
                     result="OK",
-                    detail={"candidate_count": len(rows), "enqueued": enqueued, "since": since.isoformat() if since else None},
+                    detail={"candidate_count": len(batch), "enqueued": enqueued - before, "since": since.isoformat() if since else None},
                 )
+            if offset + batch_size < len(rows):
+                await asyncio.sleep(0.2)
         return {
             "candidate_count": len(rows),
             "enqueued": enqueued,
@@ -140,6 +148,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="将网关已沉淀的有赞事件幂等补发至交付服务")
     parser.add_argument("--since", default="", help="起始时间 ISO-8601（例如 2026-12-16T00:00:00+08:00）")
     parser.add_argument("--limit", type=int, default=50000)
+    parser.add_argument("--batch-size", type=int, default=100, help="每事务补发条数 (1-500)")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     rep = asyncio.run(
@@ -147,6 +156,7 @@ def main() -> None:
             get_settings(),
             since=_parse_since(args.since),
             limit=args.limit,
+            batch_size=args.batch_size,
             dry_run=args.dry_run,
         )
     )

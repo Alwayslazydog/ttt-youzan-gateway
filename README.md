@@ -174,7 +174,8 @@ crontab -e
    delivery_gateway_token_prod: "<与 ttt-delivery-service 的 gateway_internal_token_prod 一致>"
    ```
 2. 重启网关使路由生效：`cd /opt/ttt-youzan-gateway && ./scripts/deploy_prod.sh`
-3. 将网关上线以来攒存的全部 6 类非测试事件一键补发给交付服务：
+3. 确认已应用 `002_backfill_priority.sql` 并更新 gateway-worker 后，再向交付服务补发历史事件。补发默认每 100 条提交一次（可用 `--batch-size` 设置 1–500），每批间隔 200 ms。中断后可用相同参数续跑，已入队的目标自动跳过。
+   预约服务独立消费。其他目标每次取一条，优先实时，再处理历史。双目标事件等待预约首次尝试结束后才发交付。巡检按实时任务最老未完成时长告警，`LIVE_LAG_THRESHOLD` 默认 60 秒，实际通知频率取决于 cron。
    ```bash
    # 先 dry-run 核对条数
    GATEWAY_BRANCH=main COMPOSE_PROJECT_NAME=ttt-youzan-gateway-prod \

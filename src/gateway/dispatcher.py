@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -94,22 +95,37 @@ class DeliveryDispatcher:
                 headers[rule.auth_header] = str(tok)
         return json.dumps(envelope, ensure_ascii=False).encode("utf-8"), headers, timeout_sec
 
-    async def process_batch(self, *, limit: int | None = None) -> int:
+    async def process_batch(
+        self, *, limit: int | None = None, lane: Literal["reservation", "other"] | None = None,
+    ) -> int:
+        # 线上两条独立消费循环。单次调用（运维和测试）仍可处理所有目标。
+        filters = {
+            None: "TRUE",
+            "reservation": "d.target_name = 'reservation-service'",
+            "other": """d.target_name <> 'reservation-service'
+                AND NOT EXISTS (
+                    SELECT 1 FROM gw.deliveries r WHERE r.event_id = d.event_id
+                    AND r.target_name = 'reservation-service'
+                    AND (r.status = 'PENDING' OR (r.status = 'DELIVERING' AND r.attempts = 1))
+                )""",
+        }
         batch_size = limit or self._settings.dispatch_batch_size
         claimed: list[dict[str, Any]] = []
 
         async with self._db.transaction() as conn:
             rows = await conn.fetch(
-                """
+                f"""
                 SELECT d.delivery_id, d.event_id, d.event_key, d.event_type, d.msg_id,
                        d.target_name, d.delivery_mode, d.target_url, d.attempts, d.max_attempts,
                        e.kdt_id, e.status, e.version, e.is_test, e.trace_id,
                        e.raw_body_text, e.decoded_msg, e.headers, e.received_at
                 FROM gw.deliveries d
                 JOIN gw.events e ON e.event_id = d.event_id
-                WHERE (d.status IN ('PENDING', 'RETRY_WAIT') AND d.next_retry_at <= NOW())
-                   OR (d.status = 'DELIVERING' AND d.lease_until IS NOT NULL AND d.lease_until < NOW())
-                ORDER BY d.next_retry_at ASC, d.delivery_id ASC
+                WHERE {filters[lane]}
+                  AND d.status IN ('PENDING','RETRY_WAIT','DELIVERING')
+                  AND ((d.status IN ('PENDING', 'RETRY_WAIT') AND d.next_retry_at <= NOW())
+                   OR (d.status = 'DELIVERING' AND d.lease_until IS NOT NULL AND d.lease_until < NOW()))
+                ORDER BY d.is_backfill ASC, d.next_retry_at ASC, d.delivery_id ASC
                 LIMIT $1
                 FOR UPDATE OF d SKIP LOCKED
                 """,
@@ -248,6 +264,8 @@ class DeliveryDispatcher:
             await self._refresh_event_overall_status(conn, int(item["event_id"]))
 
     async def _refresh_event_overall_status(self, conn: Any, event_id: int) -> None:
+        # 两路同时完成时按事件串行汇总，避免双方都读到对方未提交的 DELIVERING。
+        await conn.execute("SELECT 1 FROM gw.events WHERE event_id = $1 FOR NO KEY UPDATE", event_id)
         rows = await conn.fetch(
             "SELECT status FROM gw.deliveries WHERE event_id = $1", event_id
         )
@@ -281,9 +299,16 @@ class DeliveryDispatcher:
         )
 
     async def run_forever(self, stop_event: asyncio.Event) -> None:
+        await asyncio.gather(
+            self._run_lane(stop_event, "reservation"),
+            self._run_lane(stop_event, "other"),
+        )
+
+    async def _run_lane(self, stop_event: asyncio.Event, lane: Literal["reservation", "other"]) -> None:
+        # 每次投递后重新挑选，历史任务最多占用一次请求，避免整批预租约过期。
         while not stop_event.is_set():
             try:
-                processed = await self.process_batch()
+                processed = await self.process_batch(limit=1, lane=lane)
                 if processed == 0:
                     await asyncio.wait_for(
                         stop_event.wait(), timeout=self._settings.dispatch_poll_interval_seconds
@@ -291,4 +316,5 @@ class DeliveryDispatcher:
             except asyncio.TimeoutError:
                 continue
             except Exception:
+                logging.getLogger(__name__).exception("gateway dispatcher failed lane=%s", lane)
                 await asyncio.sleep(1.0)

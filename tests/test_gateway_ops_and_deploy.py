@@ -236,3 +236,18 @@ def test_backfill_delivery_dry_run_and_enqueue():
     enabled = Settings(gateway_branch="ci_test", gateway_env="staging", delivery_route_enabled=True)
     real = asyncio.run(backfill_delivery.run_backfill_delivery(enabled, dry_run=False, conn=conn))
     assert real["enqueued"] == 1 and conn.inserted == 1 and conn.updated == 1 and conn.audited == 1
+
+    class _BatchConn(_Conn):
+        async def fetch(self, sql, *args):
+            return [{"event_id": n, "event_key": f"evt_{n}", "event_type": "mei_open_trade", "msg_id": str(n)}
+                    for n in range(3)]
+
+        async def execute(self, sql, *args):
+            if "INSERT INTO gw.deliveries" in sql and args[0] == 1:
+                return "INSERT 0 0"  # 其他进程已入队
+            return await super().execute(sql, *args)
+
+    batches = _BatchConn()
+    report = asyncio.run(backfill_delivery.run_backfill_delivery(enabled, batch_size=2, conn=batches))
+    assert report["enqueued"] == batches.updated == 2
+    assert batches.audited == 2

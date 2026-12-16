@@ -36,6 +36,35 @@ if [[ "${CHECK_DELIVERY}" == "1" ]]; then
   check_http "ttt-delivery-service(prod)" "http://127.0.0.1:8090/health/ready"
 fi
 
+# Worker 可能在持续成功地处理补发，HTTP 探活无法发现实时事件积压。
+LIVE_LAG_THRESHOLD=${LIVE_LAG_THRESHOLD:-60}
+if LIVE_LAG=$(timeout 12 docker exec -i ttt-youzan-gateway-prod-gateway-api-1 python - <<'PYTHON'
+import asyncio, asyncpg
+from gateway.config import get_settings
+from gateway.db import normalize_pg_dsn
+
+async def main():
+    s = get_settings()
+    conn = await asyncpg.connect(normalize_pg_dsn(s.database_url), ssl=s.database_ssl or None, command_timeout=5)
+    try:
+        print(await conn.fetchval("""
+            SELECT COALESCE(EXTRACT(EPOCH FROM NOW() - MIN(created_at))::int, 0)
+            FROM gw.deliveries
+            WHERE NOT is_backfill AND status IN ('PENDING', 'DELIVERING', 'RETRY_WAIT')
+        """))
+    finally:
+        await conn.close()
+
+asyncio.run(main())
+PYTHON
+); then
+  if (( LIVE_LAG >= LIVE_LAG_THRESHOLD )); then
+    ALERTS+=("网关实时投递积压，最早未完成任务已等待 ${LIVE_LAG} 秒，阈值 ${LIVE_LAG_THRESHOLD} 秒")
+  fi
+else
+  ALERTS+=("网关实时投递积压检查失败")
+fi
+
 DISK_PCT="$(df -P / | awk 'NR==2 {gsub("%",""); print $5}')"
 if [[ -n "${DISK_PCT}" && "${DISK_PCT}" -ge "${DISK_THRESHOLD}" ]]; then
   ALERTS+=("ECS 根磁盘使用率告警: ${DISK_PCT}% >= ${DISK_THRESHOLD}%")
