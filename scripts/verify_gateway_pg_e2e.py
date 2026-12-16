@@ -75,7 +75,13 @@ from reservation.config import Settings as RsvSettings  # noqa: E402
 
 
 class _StubRsvClient:
-    async def get_reservation(self, reserve_no: str) -> ReservationSnapshot | None:
+    async def get_by_reserve_no(
+        self,
+        reserve_no: str,
+        *,
+        include_raw: bool = False,
+        trace_id: str | None = None,
+    ) -> ReservationSnapshot | None:
         return ReservationSnapshot(
             reserve_no=reserve_no,
             status="GUEST_ARRIVED",
