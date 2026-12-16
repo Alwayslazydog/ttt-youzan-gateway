@@ -8,6 +8,7 @@ profiles:
     service_port: 8070
     reservation_target_url: http://127.0.0.1:8080/openapi/callbacks/youzan/v1/events
     delivery_target_url: http://127.0.0.1:8090/internal/v1/events/youzan
+    delivery_route_enabled: true
     oss_prefix: ttt-youzan-gateway/prod
 
   ci_test:
@@ -15,4 +16,5 @@ profiles:
     service_port: 8071
     reservation_target_url: http://127.0.0.1:8081/openapi/callbacks/youzan/v1/events
     delivery_target_url: http://127.0.0.1:8091/internal/v1/events/youzan
+    delivery_route_enabled: true
     oss_prefix: ttt-youzan-gateway/staging

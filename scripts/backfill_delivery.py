@@ -102,8 +102,7 @@ async def run_backfill_delivery(
                             matched_targets = CASE
                                 WHEN NOT ('delivery-service' = ANY(matched_targets)) THEN array_append(matched_targets, 'delivery-service')
                                 ELSE matched_targets
-                            END,
-                            updated_at = NOW()
+                            END
                         WHERE event_id = $1
                         """,
                         r["event_id"],
