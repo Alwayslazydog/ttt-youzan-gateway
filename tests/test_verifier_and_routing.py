@@ -105,3 +105,13 @@ def test_route_registry_and_startup_db_isolation_guard():
         )
         with pytest.raises(ValueError, match="禁止连接业务库"):
             bad.validate_for_startup()
+
+
+def test_member_reference_uses_youzan_identity_only():
+    for field in ("yzUid", "yz_uid", "yzOpenId", "yz_open_id"):
+        msg = {field: "member", "open_id": "wechat", "union_id": "union"}
+        push = parse_youzan_push(json.dumps({
+            "type": "mei_open_member", "msg_id": "m", "msg": msg,
+        }).encode())
+        assert push.biz_id == "member"
+        assert push.decoded_msg == msg
